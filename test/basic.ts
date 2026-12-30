@@ -1,4 +1,5 @@
 import process from 'node:process';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {spawnSync} from 'node:child_process';
 import {test} from 'node:test';
 import {getEventListeners} from 'node:events';
@@ -33,6 +34,28 @@ test('.add() - limited concurrency', async () => {
 	assert.equal(await promise, fixture);
 	assert.equal(await promise2, fixture);
 	assert.equal(await promise3, fixture);
+});
+
+test('.add() - preserves each task\'s AsyncLocalStorage context while it waits', async () => {
+	const queue = new PQueue({concurrency: 2});
+	const storage = new AsyncLocalStorage<number>();
+
+	const tasks = Array.from({length: 100}, async (_, index) => storage.run(index, async () => queue.add(async () => {
+		assert.equal(storage.getStore(), index);
+		await flush();
+		assert.equal(storage.getStore(), index);
+	})));
+
+	await Promise.all(tasks);
+});
+
+test('.add() - a task added outside a context does not inherit the context of .start()', async () => {
+	const queue = new PQueue({autoStart: false});
+	const storage = new AsyncLocalStorage<string>();
+	const task = queue.add(() => storage.getStore());
+
+	storage.run('starter', () => queue.start());
+	assert.equal(await task, undefined);
 });
 
 test('.add() - concurrency: 1', async () => {

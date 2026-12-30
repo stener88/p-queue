@@ -2,6 +2,9 @@ import {type Queue, type RunFunction} from './queue.js';
 import PriorityQueue from './priority-queue.js';
 import {type QueueAddOptions, type Options, type TaskOptions} from './options.js';
 
+// Keep the queue usable in browsers without importing a Node.js module.
+const asyncHooks = globalThis.process?.getBuiltinModule?.('node:async_hooks'); // eslint-disable-line n/prefer-global/process
+
 // `.add()` resolves with `Awaited<TaskResultType>`, because a task that returns `T | Promise<T>` can infer `TaskResultType` as that union.
 type Task<TaskResultType> = (options: TaskOptions) => TaskResultType | PromiseLike<TaskResultType>;
 
@@ -591,7 +594,7 @@ export default class PQueue<QueueType extends Queue<RunFunction, EnqueueOptionsT
 			const taskSymbol = Symbol(`task-${id}`);
 
 			let cleanupQueueAbortHandler = () => undefined;
-			const run = async () => {
+			const runTask = async () => {
 				// Task is now running, so remove the queued-state abort listener
 				cleanupQueueAbortHandler();
 				this.#waitingTasks.delete(waitingTask);
@@ -693,6 +696,8 @@ export default class PQueue<QueueType extends Queue<RunFunction, EnqueueOptionsT
 				}
 			};
 
+			// A waiting task can be started by another task's completion or by `.start()` in a different async context.
+			const run = asyncHooks?.AsyncLocalStorage?.bind(runTask) ?? runTask;
 			this.#queue.enqueue(run, options);
 			waitingTask.reject = reject;
 			this.#waitingTasks.add(waitingTask);
